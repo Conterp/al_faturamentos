@@ -18,6 +18,7 @@ Pipeline automatizado para organizar os **faturamentos** no Monday.com em uma es
 - Detecta e remove itens em board errado e itens sem origem
 - Gera resumo operacional por ação (`planned/success/error`)
 - Gera reconciliação final por destino (`EXPECTED_ROWS`, `ACTUAL_ROWS`, `DELTA`)
+- Envia o resumo final para um webhook n8n para fins de observabilidade
 
 ---
 
@@ -48,6 +49,9 @@ al_faturamento/
     │   └── settings.py
     └── core/
         ├── utils.py
+        ├── webhook/
+        │   ├── __init__.py
+        │   └── send_to_n8n.py
         └── monday/
             ├── execute_monday_query.py
             ├── origin/
@@ -83,6 +87,7 @@ Crie o arquivo `.env` com as variáveis mínimas:
 MONDAY_API_TOKEN=seu_token
 MONDAY_BASE_URL=https://api.monday.com/v2
 PIPELINE_SHOW_PROGRESS=true
+N8N_SUMMARY_WEBHOOK_URL=https://seu-webhook-n8n
 ```
 
 Variáveis úteis de operação (opcionais):
@@ -99,6 +104,7 @@ MONDAY_JITTER_MAX=0.5
 MONDAY_PAGE_LIMIT=500
 MONDAY_ACTION_SLEEP_SECONDS=0.15
 MONDAY_CREATE_SLEEP_SECONDS=0.15
+N8N_REQUEST_TIMEOUT=60
 ```
 
 Dry-runs por ação (default: `false`):
@@ -141,6 +147,8 @@ docker run --rm \
   <imagem-do-pipeline-al-faturamento>:latest
 ```
 
+> O `.env` utilizado pela task no Airflow precisa conter `N8N_SUMMARY_WEBHOOK_URL`, pois o pipeline valida essa variável no início da execução.
+
 ---
 
 ## 📊 Saída operacional
@@ -162,9 +170,48 @@ O pipeline imprime:
 
 ---
 
+## 📡 Observabilidade
+
+Ao final da execução, o pipeline envia para o webhook n8n o mesmo resumo operacional exibido no Airflow.
+
+O payload enviado contém:
+
+- `pipeline`
+- `execution_summary`
+- `reconciliation_summary`
+
+Exemplo de estrutura enviada:
+
+```json
+{
+  "pipeline": "faturamento",
+  "execution_summary": [
+    {
+      "ACTION": "CREATE DESTINATION ITEMS",
+      "PLANNED": 8,
+      "SUCCESS": 0,
+      "ERROR": 8
+    }
+  ],
+  "reconciliation_summary": [
+    {
+      "DEST_KEY": "ENEVA",
+      "EXPECTED_ROWS": 49,
+      "ACTUAL_ROWS": 41,
+      "DELTA": -8
+    }
+  ]
+}
+```
+
+O pipeline não interpreta status, severidade, alerta ou regra de negócio no envio para o n8n.  
+Ele apenas transmite os dados finais gerados pelo próprio summary para que o tratamento, roteamento e notificação sejam feitos no fluxo do n8n.
+
+---
+
 ## 🧮 Regras de negócio relevantes
 
-- Origem: board `DDA_Ativo` (`BOARD_ORIGEM_ID=8788746861`)
+- Origem: board `DDA_Ativo` (`BOARD_ORIGEM_ID=1234567890`)
 - Destinos mapeados por contrato (`ctt_keywords`):
   - `ENEVA`
   - `FS_BIO_CPT01`
@@ -183,6 +230,7 @@ O pipeline imprime:
 ## 🔒 Segurança
 
 - Segredos via `.env` (não versionar)
+- A URL do webhook n8n deve ser tratada como segredo e não deve ser versionada
 - Execução conteinerizada
 - Retry/backoff com jitter para chamadas à API do Monday
 - Dry-run por tipo de ação para operações seguras
