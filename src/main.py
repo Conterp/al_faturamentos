@@ -34,9 +34,11 @@ from src.core.monday.destination.summary.build_execution_summary import (
     build_df_actual_by_dest,
     build_df_execution_summary,
     build_df_reconcile_by_dest,
+    build_summary_payload,
 )
 from src.core.monday.origin.enrich_origin_items import build_df_enriched
 from src.core.monday.origin.fetch_origin_items import build_df_origem
+from src.core.webhook.send_to_n8n import send_summary_to_n8n
 
 
 def log_info(message: str) -> None:
@@ -67,6 +69,7 @@ def log_ckpt_end(step_name: str, start_perf: float, rows: Any | None = None) -> 
         return
     log_info(f"CKPT END step={step_name} rows={rows} dur_s={duration_seconds:.2f}")
 
+
 def print_df(df_name: str, df_value: Any) -> None:
     print(f"{df_name}:")
     if df_value is None:
@@ -80,6 +83,7 @@ def print_df(df_name: str, df_value: Any) -> None:
         print(df_value.to_string(index=False))
         return
     print(df_value)
+
 
 def _remove_deleted_ids(df_work: Any, df_result: Any) -> Any:
     if df_result.empty:
@@ -248,6 +252,16 @@ def main() -> int:
         df_reconcile_by_dest = build_df_reconcile_by_dest(df_expected_by_dest, df_actual_by_dest)
         print_df("df_reconcile_by_dest", df_reconcile_by_dest)
         log_ckpt_end("reconcile_by_dest", stage_perf, len(df_reconcile_by_dest))
+
+        # ── ETAPA 15.2 ────────────────────────────────────────────────
+        print_stage("ETAPA 15.2 - ENVIAR RESUMO PARA N8N")
+        stage_perf = log_ckpt_start("send_summary_to_n8n")
+        summary_payload = build_summary_payload(
+            df_execution_summary=df_summary,
+            df_reconciliation_summary=df_reconcile_by_dest,
+        )
+        send_summary_to_n8n(summary_payload)
+        log_ckpt_end("send_summary_to_n8n", stage_perf)
 
         print_stage("Pipeline AL_FATURAMENTOS concluido com sucesso")
         return 0
